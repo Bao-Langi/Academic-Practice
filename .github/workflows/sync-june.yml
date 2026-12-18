@@ -9,36 +9,94 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Copy files via API
+      - name: Copy files via API (robust)
         env:
           GH_TOKEN: ${{ secrets.PAT_TOKEN }}
         run: |
-          set -e
+          set -uo pipefail
+
           SOURCE_REPO="Bao-Langi/Academic-Practice-June-2026"
           TARGET_REPO="Bao-Langi/Academic-Practice"
           TARGET_DIR="Academic-Practice-June-2026"
           BRANCH="main"
 
-          gh api "repos/$SOURCE_REPO/contents?ref=$BRANCH" --jq '.[] | select(.type=="file") | .path' | while IFS= read -r FILE; do
+          echo "=== Проверка токена ==="
+          if ! gh api user --jq '.login'; then
+            echo "ОШИБКА: PAT_TOKEN невалиден или отсутствует"
+            exit 1
+          fi
+
+          echo "=== Получаю список файлов источника ==="
+          if ! gh api "repos/$SOURCE_REPO/contents?ref=$BRANCH" --jq '.[] | select(.type=="file") | .path' > /tmp/files.txt; then
+            echo "ОШИБКА: не удалось получить список файлов из $SOURCE_REPO"
+            exit 1
+          fi
+
+          if [ ! -s /tmp/files.txt ]; then
+            echo "ОШИБКА: в источнике нет файлов"
+            exit 1
+          fi
+
+          FAILED=0
+
+          while IFS= read -r FILE; do
             [ -z "$FILE" ] && continue
             echo ">>> Копирую: $FILE"
 
             ENCODED_FILE=$(python3 -c 'import urllib.parse, sys; print(urllib.parse.quote(sys.argv[1]))' "$FILE")
-            CONTENT=$(gh api "repos/$SOURCE_REPO/contents/$ENCODED_FILE?ref=$BRANCH" --jq '.content' | tr -d '\n')
-            echo "Длина base64: ${#CONTENT}"
-
             ENCODED_TARGET=$(python3 -c 'import urllib.parse, sys; print(urllib.parse.quote(sys.argv[1]))' "$TARGET_DIR/$FILE")
 
-            # Формируем JSON через Python и передаём через stdin, чтобы не упереться в лимит аргументов
-            python3 -c '
+            # 1. Если файл уже есть в целевом репо — пропускаем
+            if gh api "repos/$TARGET_REPO/contents/$ENCODED_TARGET?ref=$BRANCH" >/dev/null 2>&1; then
+              echo "Уже существует, пропускаю: $FILE"
+              continue
+            fi
+
+            # 2. Скачиваем base64 в файл (обходим лимит аргументов)
+            if ! gh api "repos/$SOURCE_REPO/contents/$ENCODED_FILE?ref=$BRANCH" --jq '.content' | tr -d '\n' > /tmp/content.b64; then
+              echo "ОШИБКА: не удалось скачать $FILE"
+              FAILED=1
+              continue
+            fi
+
+            if [ ! -s /tmp/content.b64 ]; then
+              echo "ОШИБКА: пустое содержимое для $FILE"
+              FAILED=1
+              continue
+            fi
+
+            # 3. Собираем JSON через Python из файла
+            if ! python3 -c '
           import json, sys
-          print(json.dumps({
-              "message": f"Add {sys.argv[1]} from June practice",
-              "content": sys.argv[2],
-              "branch": sys.argv[3]
-          }))
-          ' "$FILE" "$CONTENT" "$BRANCH" | \
-            gh api -X PUT "repos/$TARGET_REPO/contents/$ENCODED_TARGET" \
-              -H "Accept: application/vnd.github+json" \
-              --input -
-          done
+          file_name, branch = sys.argv[1], sys.argv[2]
+          with open("/tmp/content.b64", "r") as f:
+              content = f.read()
+          with open("/tmp/payload.json", "w") as out:
+              json.dump({
+                  "message": f"Add {file_name} from June practice",
+                  "content": content,
+                  "branch": branch
+              }, out)
+          ' "$FILE" "$BRANCH"; then
+              echo "ОШИБКА: не удалось собрать JSON для $FILE"
+              FAILED=1
+              continue
+            fi
+
+            # 4. PUT через --input файлом
+            if gh api -X PUT "repos/$TARGET_REPO/contents/$ENCODED_TARGET" \
+                -H "Accept: application/vnd.github+json" \
+                --input /tmp/payload.json >/dev/null; then
+              echo "OK: $FILE"
+            else
+              echo "ОШИБКА API при заливке $FILE"
+              FAILED=1
+            fi
+          done < /tmp/files.txt
+
+          if [ "$FAILED" -ne 0 ]; then
+            echo "=== Готово, но были ошибки по отдельным файлам ==="
+            exit 1
+          fi
+
+          echo "=== Все файлы успешно скопированы ==="
