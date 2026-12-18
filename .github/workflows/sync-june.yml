@@ -9,26 +9,33 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Copy files via GitHub API
+      - name: Debug and copy
         env:
           GH_TOKEN: ${{ secrets.PAT_TOKEN }}
         run: |
+          set -e
           SOURCE_REPO="Bao-Langi/Academic-Practice-June-2026"
           TARGET_REPO="Bao-Langi/Academic-Practice"
           TARGET_DIR="Academic-Practice-June-2026"
           BRANCH="main"
 
-          # Получаем список файлов из корня исходного репо
+          echo "=== Токен ==="
+          gh api user --jq '.login'
+
+          echo "=== Файлы в источнике ==="
           FILES=$(gh api "repos/$SOURCE_REPO/contents?ref=$BRANCH" --jq '.[] | select(.type=="file") | .path')
+          echo "$FILES"
+
+          echo "=== Проверка доступа к целевому репо ==="
+          gh api "repos/$TARGET_REPO" --jq '.full_name'
 
           for FILE in $FILES; do
-            echo "Копирую: $FILE"
-            # Скачиваем содержимое в base64 (в память раннера, не на ноут)
+            echo ">>> Копирую: $FILE"
             CONTENT=$(gh api "repos/$SOURCE_REPO/contents/$FILE?ref=$BRANCH" --jq '.content' | tr -d '\n')
-            
-            # Заливаем в целевую папку
+            echo "Длина base64: ${#CONTENT}"
             gh api -X PUT "repos/$TARGET_REPO/contents/$TARGET_DIR/$FILE" \
+              -H "Accept: application/vnd.github+json" \
               -f message="Add $FILE from June practice" \
               -f content="$CONTENT" \
-              -f branch="$BRANCH" || echo "Файл $FILE уже существует или ошибка"
+              -f branch="$BRANCH"
           done
