@@ -23,17 +23,22 @@ jobs:
             [ -z "$FILE" ] && continue
             echo ">>> Копирую: $FILE"
 
-            # Кодируем имя файла для URL (пробелы -> %20 и т.д.)
             ENCODED_FILE=$(python3 -c 'import urllib.parse, sys; print(urllib.parse.quote(sys.argv[1]))' "$FILE")
-
             CONTENT=$(gh api "repos/$SOURCE_REPO/contents/$ENCODED_FILE?ref=$BRANCH" --jq '.content' | tr -d '\n')
             echo "Длина base64: ${#CONTENT}"
 
             ENCODED_TARGET=$(python3 -c 'import urllib.parse, sys; print(urllib.parse.quote(sys.argv[1]))' "$TARGET_DIR/$FILE")
 
+            # Формируем JSON через Python и передаём через stdin, чтобы не упереться в лимит аргументов
+            python3 -c '
+          import json, sys
+          print(json.dumps({
+              "message": f"Add {sys.argv[1]} from June practice",
+              "content": sys.argv[2],
+              "branch": sys.argv[3]
+          }))
+          ' "$FILE" "$CONTENT" "$BRANCH" | \
             gh api -X PUT "repos/$TARGET_REPO/contents/$ENCODED_TARGET" \
               -H "Accept: application/vnd.github+json" \
-              -f message="Add $FILE from June practice" \
-              -f content="$CONTENT" \
-              -f branch="$BRANCH"
+              --input -
           done
