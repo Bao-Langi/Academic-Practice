@@ -9,7 +9,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Copy files via API (robust)
+      - name: Copy files via API (final)
         env:
           GH_TOKEN: ${{ secrets.PAT_TOKEN }}
         run: |
@@ -52,20 +52,30 @@ jobs:
               continue
             fi
 
-            # 2. Скачиваем base64 в файл (обходим лимит аргументов)
-            if ! gh api "repos/$SOURCE_REPO/contents/$ENCODED_FILE?ref=$BRANCH" --jq '.content' | tr -d '\n' > /tmp/content.b64; then
+            # 2. Получаем download_url и качаем raw-файл
+            DOWNLOAD_URL=$(gh api "repos/$SOURCE_REPO/contents/$ENCODED_FILE?ref=$BRANCH" --jq '.download_url' 2>/dev/null || true)
+            if [ -z "$DOWNLOAD_URL" ] || [ "$DOWNLOAD_URL" = "null" ]; then
+              echo "ОШИБКА: нет download_url для $FILE"
+              FAILED=1
+              continue
+            fi
+
+            rm -f /tmp/rawfile /tmp/content.b64 /tmp/payload.json
+            if ! curl -sSL -H "Authorization: Bearer $GH_TOKEN" "$DOWNLOAD_URL" -o /tmp/rawfile; then
               echo "ОШИБКА: не удалось скачать $FILE"
               FAILED=1
               continue
             fi
 
-            if [ ! -s /tmp/content.b64 ]; then
+            if [ ! -s /tmp/rawfile ]; then
               echo "ОШИБКА: пустое содержимое для $FILE"
               FAILED=1
               continue
             fi
 
-            # 3. Собираем JSON через Python из файла
+            # 3. Кодируем в base64 и собираем JSON
+            base64 -w 0 /tmp/rawfile > /tmp/content.b64
+
             if ! python3 -c '
           import json, sys
           file_name, branch = sys.argv[1], sys.argv[2]
