@@ -1,15 +1,34 @@
-name: Sync June Practice
+name: Copy June Practice
 
 on:
   workflow_dispatch:
 
 jobs:
-  sync:
+  copy:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
+      - name: Copy files via GitHub API
+        env:
+          GH_TOKEN: ${{ secrets.PAT_TOKEN }}
+        run: |
+          SOURCE_REPO="Bao-Langi/Academic-Practice-June-2026"
+          TARGET_REPO="Bao-Langi/Academic-Practice"
+          TARGET_DIR="Academic-Practice-June-2026"
+          BRANCH="main"
 
-      - uses: cloud-sky-ops/sync-files-multi-repo@v1
-        with:
-          github_token: ${{ secrets.PAT_TOKEN }}
-          configs-json-file: "sync_configs.json"
+          # Получаем список файлов из корня исходного репо
+          FILES=$(gh api "repos/$SOURCE_REPO/contents?ref=$BRANCH" --jq '.[] | select(.type=="file") | .path')
+
+          for FILE in $FILES; do
+            echo "Копирую: $FILE"
+            # Скачиваем содержимое в base64 (в память раннера, не на ноут)
+            CONTENT=$(gh api "repos/$SOURCE_REPO/contents/$FILE?ref=$BRANCH" --jq '.content' | tr -d '\n')
+            
+            # Заливаем в целевую папку
+            gh api -X PUT "repos/$TARGET_REPO/contents/$TARGET_DIR/$FILE" \
+              -f message="Add $FILE from June practice" \
+              -f content="$CONTENT" \
+              -f branch="$BRANCH" || echo "Файл $FILE уже существует или ошибка"
+          done
