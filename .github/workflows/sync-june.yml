@@ -7,12 +7,9 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
       - uses: cloud-sky-ops/sync-files-multi-repo@v1
         with:
           github_token: ${{ secrets.PAT_TOKEN }}
-          source_repo: "Bao-Langi/Academic-Practice-June-2026"
-          source_branch: "main"
-          copy-from-directory: "."
-          copy-to-directory: "Academic-Practice-June-2026"
-          target_repo: "Bao-Langi/Academic-Practice"
-          target_branch: "main"
+          configs-json-file: "sync_configs.json"
