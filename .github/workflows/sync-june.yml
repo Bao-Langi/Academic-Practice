@@ -9,7 +9,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Debug and copy
+      - name: Copy files via API
         env:
           GH_TOKEN: ${{ secrets.PAT_TOKEN }}
         run: |
@@ -19,21 +19,19 @@ jobs:
           TARGET_DIR="Academic-Practice-June-2026"
           BRANCH="main"
 
-          echo "=== Токен ==="
-          gh api user --jq '.login'
-
-          echo "=== Файлы в источнике ==="
-          FILES=$(gh api "repos/$SOURCE_REPO/contents?ref=$BRANCH" --jq '.[] | select(.type=="file") | .path')
-          echo "$FILES"
-
-          echo "=== Проверка доступа к целевому репо ==="
-          gh api "repos/$TARGET_REPO" --jq '.full_name'
-
-          for FILE in $FILES; do
+          gh api "repos/$SOURCE_REPO/contents?ref=$BRANCH" --jq '.[] | select(.type=="file") | .path' | while IFS= read -r FILE; do
+            [ -z "$FILE" ] && continue
             echo ">>> Копирую: $FILE"
-            CONTENT=$(gh api "repos/$SOURCE_REPO/contents/$FILE?ref=$BRANCH" --jq '.content' | tr -d '\n')
+
+            # Кодируем имя файла для URL (пробелы -> %20 и т.д.)
+            ENCODED_FILE=$(python3 -c 'import urllib.parse, sys; print(urllib.parse.quote(sys.argv[1]))' "$FILE")
+
+            CONTENT=$(gh api "repos/$SOURCE_REPO/contents/$ENCODED_FILE?ref=$BRANCH" --jq '.content' | tr -d '\n')
             echo "Длина base64: ${#CONTENT}"
-            gh api -X PUT "repos/$TARGET_REPO/contents/$TARGET_DIR/$FILE" \
+
+            ENCODED_TARGET=$(python3 -c 'import urllib.parse, sys; print(urllib.parse.quote(sys.argv[1]))' "$TARGET_DIR/$FILE")
+
+            gh api -X PUT "repos/$TARGET_REPO/contents/$ENCODED_TARGET" \
               -H "Accept: application/vnd.github+json" \
               -f message="Add $FILE from June practice" \
               -f content="$CONTENT" \
