@@ -52,16 +52,10 @@ jobs:
               continue
             fi
 
-            # 2. Получаем download_url и качаем raw-файл
-            DOWNLOAD_URL=$(gh api "repos/$SOURCE_REPO/contents/$ENCODED_FILE?ref=$BRANCH" --jq '.download_url' 2>/dev/null || true)
-            if [ -z "$DOWNLOAD_URL" ] || [ "$DOWNLOAD_URL" = "null" ]; then
-              echo "ОШИБКА: нет download_url для $FILE"
-              FAILED=1
-              continue
-            fi
-
+            # 2. Скачиваем raw-байты через gh api (без curl и download_url)
             rm -f /tmp/rawfile /tmp/content.b64 /tmp/payload.json
-            if ! curl -sSL -H "Authorization: Bearer $GH_TOKEN" "$DOWNLOAD_URL" -o /tmp/rawfile; then
+            if ! gh api "repos/$SOURCE_REPO/contents/$ENCODED_FILE?ref=$BRANCH" \
+                 -H "Accept: application/vnd.github.raw" > /tmp/rawfile; then
               echo "ОШИБКА: не удалось скачать $FILE"
               FAILED=1
               continue
